@@ -1027,6 +1027,12 @@
     let timerInterval = null;
     let endTimestamp = null;
 
+    const modeStates = {
+      focus: { totalSeconds: settings.focus * 60, remainingSeconds: settings.focus * 60, hasStarted: false },
+      short: { totalSeconds: settings.short * 60, remainingSeconds: settings.short * 60, hasStarted: false },
+      long: { totalSeconds: settings.long * 60, remainingSeconds: settings.long * 60, hasStarted: false }
+    };
+
     // DOM Elements
     const root = document.documentElement;
     const modeTabs = document.querySelectorAll(".mode-tab");
@@ -1146,17 +1152,33 @@
       return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
     }
 
-    function setMode(nextMode, autoStart = false) {
+    function setMode(nextMode, autoStart = false, resetPrev = false) {
+      if (nextMode === mode && !resetPrev && !autoStart) return;
+
       stopTimer();
+      modeStates[mode] = resetPrev
+        ? {
+            totalSeconds: settings[mode] * 60,
+            remainingSeconds: settings[mode] * 60,
+            hasStarted: false
+          }
+        : {
+            totalSeconds,
+            remainingSeconds,
+            hasStarted
+          };
+
       mode = nextMode;
       root.setAttribute("data-mode", mode);
       modeTabs.forEach((tab) => {
         tab.classList.toggle("active", tab.dataset.mode === mode);
       });
 
-      totalSeconds = settings[mode] * 60;
-      remainingSeconds = totalSeconds;
-      hasStarted = false;
+      const nextState = modeStates[mode];
+      totalSeconds = nextState.totalSeconds;
+      remainingSeconds = nextState.remainingSeconds;
+      hasStarted = nextState.hasStarted;
+      renderCycle();
       updateUI();
 
       if (autoStart) {
@@ -1207,6 +1229,9 @@
     }
 
     function stopTimer() {
+      if (isRunning && endTimestamp !== null) {
+        remainingSeconds = Math.max(0, Math.ceil((endTimestamp - Date.now()) / 1000));
+      }
       isRunning = false;
       clearInterval(timerInterval);
       timerInterval = null;
@@ -1220,8 +1245,10 @@
 
     function resetTimer() {
       stopTimer();
+      totalSeconds = settings[mode] * 60;
       remainingSeconds = totalSeconds;
       hasStarted = false;
+      modeStates[mode] = { totalSeconds, remainingSeconds, hasStarted };
       updateUI();
     }
 
@@ -1249,10 +1276,10 @@
         const takeLongBreak = completedInCycle >= settings.interval;
         if (takeLongBreak) completedInCycle = 0;
         renderCycle();
-        setMode(takeLongBreak ? "long" : "short", settings.autoBreak);
+        setMode(takeLongBreak ? "long" : "short", settings.autoBreak, true);
       } else {
         sendNotification(t("notifyBreakDone"));
-        setMode("focus", settings.autoFocus);
+        setMode("focus", settings.autoFocus, true);
       }
     }
 
@@ -1260,9 +1287,9 @@
       stopTimer();
       if (mode === "focus") {
         const nextMode = completedInCycle + 1 >= settings.interval ? "long" : "short";
-        setMode(nextMode, false);
+        setMode(nextMode, false, true);
       } else {
-        setMode("focus", false);
+        setMode("focus", false, true);
       }
     }
 
@@ -1472,6 +1499,13 @@
 
       localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(settings));
       settingsModal.classList.remove("open");
+
+      ["focus", "short", "long"].forEach((m) => {
+        if (!modeStates[m].hasStarted && !(m === mode && isRunning)) {
+          modeStates[m].totalSeconds = settings[m] * 60;
+          modeStates[m].remainingSeconds = settings[m] * 60;
+        }
+      });
 
       if (!isRunning && !hasStarted) {
         totalSeconds = settings[mode] * 60;
